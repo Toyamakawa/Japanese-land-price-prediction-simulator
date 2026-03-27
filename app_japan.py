@@ -1,7 +1,5 @@
 """
 日本地価予測シミュレーター
-都道府県・市区町村・築年数・面積から不動産単価・総額を推定します。
-起動時に内部でダミーデータを自動生成しランダムフォレストで学習します。
 """
 
 import streamlit as st
@@ -9,9 +7,7 @@ import pandas as pd
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.preprocessing import LabelEncoder
-from sklearn.metrics import r2_score, mean_absolute_error
 import plotly.express as px
-import plotly.graph_objects as go
 
 # ────────────────────────────────────────────────
 #  ページ設定
@@ -23,7 +19,134 @@ st.set_page_config(
 )
 
 # ────────────────────────────────────────────────
-#  都道府県・市区町村データ（価格倍率付き）
+#  グローバル CSS（ダークモダンテーマ）
+# ────────────────────────────────────────────────
+st.markdown(
+    """
+    <style>
+    /* ── ベース背景 ── */
+    .stApp {
+        background: linear-gradient(160deg, #080f1a 0%, #0d1b2e 55%, #091422 100%);
+    }
+
+    /* ── メインコンテンツ ── */
+    .main .block-container {
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+    }
+    .stApp, .stApp p, .stApp li, .stApp label,
+    .stApp div, .stApp span {
+        color: #c9d6e8;
+    }
+
+    /* ── タイトル ── */
+    h1 { color: #e8f0ff !important; font-weight: 700; letter-spacing: -0.5px; }
+    h2, h3 { color: #a8c4f0 !important; }
+
+    /* ── サイドバー ── */
+    section[data-testid="stSidebar"] {
+        background: rgba(10, 20, 40, 0.92) !important;
+        border-right: 1px solid rgba(80, 140, 255, 0.14) !important;
+    }
+    section[data-testid="stSidebar"] * { color: #b8cce4 !important; }
+    section[data-testid="stSidebar"] h1,
+    section[data-testid="stSidebar"] h2,
+    section[data-testid="stSidebar"] h3,
+    section[data-testid="stSidebar"] header { color: #dde8f8 !important; }
+
+    /* ── セレクトボックス ── */
+    .stSelectbox > div > div {
+        background: rgba(255,255,255,0.05) !important;
+        border: 1px solid rgba(80,140,255,0.25) !important;
+        border-radius: 10px !important;
+        color: #c9d6e8 !important;
+        cursor: pointer !important;
+    }
+    .stSelectbox > div > div * {
+        cursor: pointer !important;
+    }
+    /* ドロップダウンリスト内の各オプション */
+    [data-baseweb="select"] * {
+        cursor: pointer !important;
+    }
+    [data-baseweb="popover"] li,
+    [data-baseweb="menu"] li,
+    [role="option"] {
+        cursor: pointer !important;
+    }
+
+    /* ── 数値入力 ── */
+    .stNumberInput input {
+        background: rgba(255,255,255,0.05) !important;
+        border: 1px solid rgba(80,140,255,0.25) !important;
+        border-radius: 10px !important;
+        color: #000000 !important;
+    }
+
+    /* ── スライダー ── */
+    .stSlider [data-baseweb="slider"] div[role="slider"] {
+        background: #4f8ef7 !important;
+        border-color: #4f8ef7 !important;
+    }
+    .stSlider [data-baseweb="slider"] [data-testid="stTickBarMin"],
+    .stSlider [data-baseweb="slider"] [data-testid="stTickBarMax"] {
+        color: #6e8cba !important;
+    }
+
+    /* ── メトリクスカード ── */
+    [data-testid="stMetric"] {
+        background: rgba(255,255,255,0.04);
+        border: 1px solid rgba(80,140,255,0.18);
+        border-radius: 14px;
+        padding: 18px 22px !important;
+        transition: box-shadow .2s;
+    }
+    [data-testid="stMetric"]:hover {
+        box-shadow: 0 0 20px rgba(79,142,247,0.15);
+    }
+    [data-testid="stMetricLabel"] { color: #7fa4d4 !important; font-size: 0.82rem !important; }
+    [data-testid="stMetricValue"] { color: #e2f0ff !important; font-weight: 700 !important; }
+    [data-testid="stMetricDelta"] { color: #60d4a0 !important; }
+
+    /* ── タブ ── */
+    .stTabs [data-baseweb="tab-list"] {
+        background: rgba(255,255,255,0.03);
+        border-radius: 10px 10px 0 0;
+        gap: 4px;
+        padding: 4px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        border-radius: 8px;
+        color: #7a9bbf !important;
+        font-weight: 500;
+        padding: 8px 18px;
+    }
+    .stTabs [aria-selected="true"] {
+        background: rgba(79,142,247,0.18) !important;
+        color: #7ec8ff !important;
+    }
+    .stTabs [data-baseweb="tab-panel"] {
+        background: rgba(255,255,255,0.025);
+        border: 1px solid rgba(80,140,255,0.1);
+        border-radius: 0 0 12px 12px;
+        padding: 12px;
+    }
+
+    /* ── 区切り線 ── */
+    hr { border-color: rgba(80,140,255,0.14) !important; margin: 1.4rem 0 !important; }
+
+    /* ── キャプション ── */
+    .stCaption, .stCaption * { color: #4e6a8a !important; }
+
+    /* ── Plotly ツールバー ── */
+    .modebar { background: transparent !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ────────────────────────────────────────────────
+#  都道府県・市区町村データ
 # ────────────────────────────────────────────────
 PREFECTURE_DATA: dict[str, dict] = {
     "東京都": {
@@ -135,16 +258,45 @@ PREFECTURE_DATA: dict[str, dict] = {
     },
 }
 
+# ────────────────────────────────────────────────
+#  Plotly 共通レイアウト（ダークテーマ）
+# ────────────────────────────────────────────────
+CHART_LAYOUT = dict(
+    paper_bgcolor="rgba(0,0,0,0)",
+    plot_bgcolor="rgba(255,255,255,0.025)",
+    font_color="#94afc8",
+    title_font_color="#a8c4f0",
+    title_font_size=15,
+    margin=dict(l=10, r=10, t=48, b=10),
+    xaxis=dict(
+        gridcolor="rgba(80,140,255,0.08)",
+        linecolor="rgba(80,140,255,0.2)",
+        tickcolor="#3a5070",
+        color="#7a9bbf",
+    ),
+    yaxis=dict(
+        gridcolor="rgba(80,140,255,0.08)",
+        linecolor="rgba(80,140,255,0.2)",
+        tickcolor="#3a5070",
+        color="#7a9bbf",
+        tickformat=",",
+    ),
+    hoverlabel=dict(
+        bgcolor="#0d1f38",
+        bordercolor="#4f8ef7",
+        font_color="#d0e4ff",
+    ),
+)
+
 
 # ────────────────────────────────────────────────
-#  データ生成 & モデル学習（起動時1回のみ実行）
+#  データ生成 & モデル学習（起動時1回のみ）
 # ────────────────────────────────────────────────
-@st.cache_resource(show_spinner="データ生成・モデル学習中...")
+@st.cache_resource(show_spinner="モデルを準備中...")
 def build_model_and_data():
     rng = np.random.default_rng(42)
     rows = []
-    n_prefs = len(PREFECTURE_DATA)
-    rows_per_pref = max(1, 1000 // n_prefs)
+    rows_per_pref = max(1, 1000 // len(PREFECTURE_DATA))
 
     for pref, info in PREFECTURE_DATA.items():
         base = info["base"]
@@ -157,29 +309,21 @@ def build_model_and_data():
             age = int(rng.integers(0, 51))
             area = float(rng.uniform(20, 200))
 
-            # 築年数：新築ほど高い（最大40%減）
             age_factor = max(0.60, 1.0 - age * 0.009)
-            # 面積：広いほど単価が若干下がる（スケールメリット）
             area_factor = max(0.80, 1.0 - (area - 20) * 0.0008)
-            noise = float(rng.normal(1.0, 0.11))
-            noise = max(0.70, min(noise, 1.40))
+            noise = float(np.clip(rng.normal(1.0, 0.11), 0.70, 1.40))
 
-            price_per_sqm = base * city_mult * age_factor * area_factor * noise
-            price_per_sqm = max(40_000.0, price_per_sqm)
-
-            rows.append(
-                {
-                    "都道府県": pref,
-                    "市区町村": city,
-                    "築年数": age,
-                    "面積": round(area, 1),
-                    "単価": round(price_per_sqm, 0),
-                }
-            )
+            price = base * city_mult * age_factor * area_factor * noise
+            rows.append({
+                "都道府県": pref,
+                "市区町村": city,
+                "築年数": age,
+                "面積": round(area, 1),
+                "単価": round(max(40_000.0, price), 0),
+            })
 
     df = pd.DataFrame(rows)
 
-    # ── エンコード ──────────────────────────────
     le_pref = LabelEncoder().fit(df["都道府県"])
     le_city = LabelEncoder().fit(df["市区町村"])
 
@@ -190,79 +334,49 @@ def build_model_and_data():
     X = df_enc[["都道府県_enc", "市区町村_enc", "築年数", "面積"]]
     y = df_enc["単価"]
 
-    # ── ランダムフォレスト学習 ──────────────────
-    model = RandomForestRegressor(
-        n_estimators=200,
-        max_depth=None,
-        min_samples_leaf=2,
-        random_state=42,
-        n_jobs=-1,
+    rf = RandomForestRegressor(
+        n_estimators=200, min_samples_leaf=2, random_state=42, n_jobs=-1
     )
-    model.fit(X, y)
+    rf.fit(X, y)
 
-    # モデル精度指標
-    y_pred = model.predict(X)
-    r2 = r2_score(y, y_pred)
-    mae = mean_absolute_error(y, y_pred)
-
-    return model, le_pref, le_city, df, r2, mae
+    return rf, le_pref, le_city, df
 
 
-model, le_pref, le_city, df, r2, mae = build_model_and_data()
-
+model, le_pref, le_city, df = build_model_and_data()
 
 # ────────────────────────────────────────────────
 #  ヘッダー
 # ────────────────────────────────────────────────
 st.title("🏠 日本地価予測シミュレーター")
 st.markdown(
-    "都道府県・市区町村・築年数・面積を選択するだけで、"
-    "不動産の**推定単価**と**推定総額**をリアルタイムで表示します。"
+    "<p style='color:#6e90b8; font-size:1.0rem; margin-top:-8px;'>"
+    "都道府県・市区町村・築年数・面積から不動産の推定単価・推定総額をリアルタイムで算出します。"
+    "</p>",
+    unsafe_allow_html=True,
 )
 st.divider()
 
 # ────────────────────────────────────────────────
-#  サイドバー：入力フォーム
+#  サイドバー
 # ────────────────────────────────────────────────
 with st.sidebar:
-    st.header("📋 物件情報を入力")
-
-    selected_pref = st.selectbox(
-        "都道府県",
-        list(PREFECTURE_DATA.keys()),
-        index=0,
+    st.markdown(
+        "<h2 style='font-size:1.15rem; margin-bottom:4px;'>📋 物件情報を入力</h2>",
+        unsafe_allow_html=True,
     )
+    st.markdown("<hr style='margin:8px 0 16px 0;'>", unsafe_allow_html=True)
+
+    selected_pref = st.selectbox("都道府県", list(PREFECTURE_DATA.keys()), index=0)
 
     city_options = list(PREFECTURE_DATA[selected_pref]["cities"].keys())
-    selected_city = st.selectbox(
-        "市区町村",
-        city_options,
-        index=0,
-    )
+    selected_city = st.selectbox("市区町村", city_options, index=0)
 
-    st.markdown("---")
+    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
 
-    age = st.slider(
-        "築年数（年）",
-        min_value=0,
-        max_value=50,
-        value=10,
-        step=1,
-        format="%d年",
-    )
-
+    age = st.slider("築年数（年）", min_value=0, max_value=50, value=10, step=1, format="%d年")
     area = st.number_input(
-        "面積（㎡）",
-        min_value=10.0,
-        max_value=1_000.0,
-        value=70.0,
-        step=0.5,
-        format="%.1f",
+        "面積（㎡）", min_value=10.0, max_value=1_000.0, value=70.0, step=0.5, format="%.1f"
     )
-
-    st.markdown("---")
-    st.caption(f"📊 学習データ：{len(df):,} 件 | R² = {r2:.3f} | MAE ≈ {mae:,.0f} 円/㎡")
-
 
 # ────────────────────────────────────────────────
 #  予測
@@ -277,49 +391,54 @@ X_pred = pd.DataFrame(
 price_per_sqm: float = float(model.predict(X_pred)[0])
 total_price: float = price_per_sqm * area
 
-
 # ────────────────────────────────────────────────
-#  結果表示
+#  結果カード（メトリクス）
 # ────────────────────────────────────────────────
-st.subheader("💰 推定価格")
-
 col1, col2, col3 = st.columns(3)
 with col1:
-    st.metric(
-        label="推定合計価格",
-        value=f"¥ {total_price:,.0f}",
-        delta=f"≈ {total_price / 10_000:.0f} 万円",
-    )
+    st.metric("推定合計価格", f"¥ {total_price:,.0f}", f"≈ {total_price / 10_000:.0f} 万円")
 with col2:
-    st.metric(
-        label="1㎡あたり単価",
-        value=f"¥ {price_per_sqm:,.0f} / ㎡",
-    )
+    st.metric("1㎡あたり単価", f"¥ {price_per_sqm:,.0f} / ㎡")
 with col3:
-    st.metric(
-        label="対象物件",
-        value=f"{selected_pref} {selected_city}",
-        delta=f"築{age}年 / {area:.1f}㎡",
-    )
+    st.metric("対象物件", f"{selected_pref}  {selected_city}", f"築{age}年  /  {area:.1f}㎡")
 
-# 大きな金額バナー
+# 大型価格バナー
 st.markdown(
     f"""
     <div style="
-        background: linear-gradient(135deg, #1a73e8, #0d47a1);
-        border-radius: 12px;
-        padding: 28px 32px;
+        background: linear-gradient(135deg,
+            rgba(30, 64, 140, 0.55) 0%,
+            rgba(60, 30, 120, 0.45) 100%);
+        border: 1px solid rgba(100, 160, 255, 0.28);
+        border-radius: 18px;
+        padding: 36px 40px;
         text-align: center;
-        color: white;
-        margin: 16px 0;
+        margin: 22px 0 8px 0;
+        box-shadow: 0 8px 40px rgba(20, 60, 180, 0.25),
+                    inset 0 1px 0 rgba(255,255,255,0.06);
+        backdrop-filter: blur(12px);
     ">
-        <p style="font-size: 1.1rem; margin: 0; opacity: 0.85;">推定合計価格</p>
-        <p style="font-size: 3.2rem; font-weight: 700; margin: 4px 0; letter-spacing: 1px;">
-            ¥ {total_price:,.0f}
-        </p>
-        <p style="font-size: 1.3rem; margin: 0; opacity: 0.85;">
-            （約 {total_price / 10_000:.0f} 万円）
-        </p>
+        <p style="
+            font-size: 0.9rem;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
+            color: #7aaee0;
+            margin: 0 0 10px 0;
+        ">推定合計価格</p>
+        <p style="
+            font-size: 3.4rem;
+            font-weight: 800;
+            color: #e8f4ff;
+            margin: 0 0 8px 0;
+            letter-spacing: -1px;
+            text-shadow: 0 0 30px rgba(100,180,255,0.35);
+        ">¥ {total_price:,.0f}</p>
+        <p style="
+            font-size: 1.25rem;
+            color: #60d4a0;
+            margin: 0;
+            font-weight: 600;
+        ">約 {total_price / 10_000:.0f} 万円</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -330,13 +449,16 @@ st.divider()
 # ────────────────────────────────────────────────
 #  グラフ
 # ────────────────────────────────────────────────
-st.subheader("📈 地価の傾向分析")
-
-tab1, tab2, tab3 = st.tabs(
-    ["都道府県別 平均単価", "選択都道府県の市区町村別単価", "築年数と単価の関係"]
+st.markdown(
+    "<h3 style='margin-bottom:4px;'>📈 地価の傾向分析</h3>",
+    unsafe_allow_html=True,
 )
 
-# ── タブ1：都道府県別 ────────────────────────────
+tab1, tab2, tab3 = st.tabs(
+    ["　都道府県別 平均単価　", "　市区町村別 単価　", "　築年数と単価の関係　"]
+)
+
+# ── タブ1 ───────────────────────────────────────
 with tab1:
     pref_avg = (
         df.groupby("都道府県")["単価"]
@@ -345,8 +467,6 @@ with tab1:
         .rename(columns={"単価": "平均単価（円/㎡）"})
         .sort_values("平均単価（円/㎡）", ascending=False)
     )
-
-    # 選択都道府県をハイライト
     pref_avg["色"] = pref_avg["都道府県"].apply(
         lambda x: "選択中" if x == selected_pref else "その他"
     )
@@ -356,31 +476,24 @@ with tab1:
         x="都道府県",
         y="平均単価（円/㎡）",
         color="色",
-        color_discrete_map={"選択中": "#1a73e8", "その他": "#90caf9"},
+        color_discrete_map={"選択中": "#4f8ef7", "その他": "#1e3a6e"},
         title="都道府県別 平均地価（1㎡あたり）",
-        labels={"都道府県": "都道府県", "平均単価（円/㎡）": "平均単価（円/㎡）"},
         height=420,
     )
-    fig1.update_layout(
-        xaxis_tickangle=-45,
-        showlegend=False,
-        plot_bgcolor="rgba(0,0,0,0)",
-        yaxis=dict(tickformat=","),
-    )
+    fig1.update_layout(xaxis_tickangle=-45, showlegend=False, **CHART_LAYOUT)
     fig1.update_traces(hovertemplate="%{x}<br>¥%{y:,.0f}/㎡<extra></extra>")
     st.plotly_chart(fig1, use_container_width=True)
 
-# ── タブ2：選択都道府県の市区町村別 ──────────────
+# ── タブ2 ───────────────────────────────────────
 with tab2:
-    city_df = df[df["都道府県"] == selected_pref]
     city_avg = (
-        city_df.groupby("市区町村")["単価"]
+        df[df["都道府県"] == selected_pref]
+        .groupby("市区町村")["単価"]
         .mean()
         .reset_index()
         .rename(columns={"単価": "平均単価（円/㎡）"})
         .sort_values("平均単価（円/㎡）", ascending=False)
     )
-
     city_avg["色"] = city_avg["市区町村"].apply(
         lambda x: "選択中" if x == selected_city else "その他"
     )
@@ -390,22 +503,16 @@ with tab2:
         x="市区町村",
         y="平均単価（円/㎡）",
         color="色",
-        color_discrete_map={"選択中": "#e53935", "その他": "#ef9a9a"},
+        color_discrete_map={"選択中": "#f05c7a", "その他": "#5c1e30"},
         title=f"{selected_pref} の市区町村別 平均地価",
         height=420,
     )
-    fig2.update_layout(
-        xaxis_tickangle=-30,
-        showlegend=False,
-        plot_bgcolor="rgba(0,0,0,0)",
-        yaxis=dict(tickformat=","),
-    )
+    fig2.update_layout(xaxis_tickangle=-30, showlegend=False, **CHART_LAYOUT)
     fig2.update_traces(hovertemplate="%{x}<br>¥%{y:,.0f}/㎡<extra></extra>")
     st.plotly_chart(fig2, use_container_width=True)
 
-# ── タブ3：築年数 vs 単価 ──────────────────────
+# ── タブ3 ───────────────────────────────────────
 with tab3:
-    # 選択都道府県のデータで築年数ごとの平均単価
     age_df = (
         df[df["都道府県"] == selected_pref]
         .groupby("築年数")["単価"]
@@ -423,43 +530,18 @@ with tab3:
         labels={"築年数": "築年数（年）", "平均単価（円/㎡）": "平均単価（円/㎡）"},
         height=420,
     )
-
-    # 現在の築年数を縦線で表示
     fig3.add_vline(
         x=age,
         line_dash="dash",
-        line_color="#1a73e8",
+        line_color="#4f8ef7",
         annotation_text=f"現在の築年数: {age}年",
         annotation_position="top right",
+        annotation_font_color="#7ec8ff",
     )
-    fig3.update_layout(
-        plot_bgcolor="rgba(0,0,0,0)",
-        yaxis=dict(tickformat=","),
-    )
+    fig3.update_layout(**CHART_LAYOUT)
     fig3.update_traces(
         hovertemplate="築%{x}年<br>¥%{y:,.0f}/㎡<extra></extra>",
-        line_color="#e53935",
+        line=dict(color="#4fc3f7", width=2.5),
+        marker=dict(color="#4f8ef7", size=7),
     )
     st.plotly_chart(fig3, use_container_width=True)
-
-# ────────────────────────────────────────────────
-#  補足情報
-# ────────────────────────────────────────────────
-st.divider()
-with st.expander("ℹ️ このアプリについて"):
-    st.markdown(
-        """
-        **データについて**
-        - アプリ起動時に主要都市を含む約 **1,000件** のリアルなダミーデータを内部生成します。
-        - 外部APIへのアクセスは一切行いません。すべてブラウザ（サーバー）内で完結します。
-
-        **予測モデル**
-        - アルゴリズム：**ランダムフォレスト回帰**（決定木 200本）
-        - 特徴量：都道府県（ラベルエンコード）、市区町村（ラベルエンコード）、築年数、面積
-        - 目的変数：1㎡あたり地価（円）
-
-        **価格の根拠**
-        - 各都道府県のベース単価 × 市区町村倍率 × 築年数割引 × 面積スケール係数 + ランダムノイズ
-        - あくまで学習用シミュレーターです。実際の取引価格とは異なります。
-        """
-    )
